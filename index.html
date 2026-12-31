@@ -446,23 +446,44 @@ I love you endlessly.`;
       let autoLaunchTimer = 0;
       let lastTime = 0;
       let elapsed = 0;
+      let skyFlash = 0;
 
       // Particles & Rockets (capped for smooth 60fps on Safari/MacBook)
-      const MAX_PARTICLES = 1350;
+      const MAX_PARTICLES = 1450;
       const rockets = [];
       const particles = [];
       const stars = [];
       const buildings = [];
 
-      // Neon Palettes
+      // Ultra-vibrant Neon Palettes
       const NEON_PALETTES = [
-        ["#ff2e97", "#ff85c0", "#ffffff"],
-        ["#00f5ff", "#72ffff", "#ffffff"],
-        ["#ffe600", "#ff9e00", "#ffffff"],
-        ["#b517ff", "#e0aaff", "#ffffff"],
-        ["#00ff9d", "#a8ffdf", "#ffffff"],
-        ["#ff4d6d", "#ffb703", "#00f5ff"]
+        ["#ff007f", "#ff4da6", "#ffd6eb"],
+        ["#00f5ff", "#38bdf8", "#cffafe"],
+        ["#ffe600", "#ff8800", "#fff7b2"],
+        ["#c000ff", "#e879f9", "#fae8ff"],
+        ["#00ff88", "#39ff14", "#d1fae5"],
+        ["#ff1e56", "#00f5ff", "#ffe600"]
       ];
+
+      // Pre-rendered radial neon glow sprites (fast & luminous in Safari/Chrome)
+      const glowSprites = new Map();
+      function getGlowSprite(color) {
+        if (glowSprites.has(color)) return glowSprites.get(color);
+        const size = 64;
+        const off = document.createElement("canvas");
+        off.width = size;
+        off.height = size;
+        const gctx = off.getContext("2d");
+        const grad = gctx.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+        grad.addColorStop(0, "rgba(255, 255, 255, 1)");
+        grad.addColorStop(0.22, color);
+        grad.addColorStop(0.55, color + "88");
+        grad.addColorStop(1, "rgba(0, 0, 0, 0)");
+        gctx.fillStyle = grad;
+        gctx.fillRect(0, 0, size, size);
+        glowSprites.set(color, off);
+        return off;
+      }
 
       // Speech Bubbles
       const SPEECH_LINES = [
@@ -477,8 +498,9 @@ I love you endlessly.`;
       let activeBubble = null;
       let nextBubbleTime = 4.5;
 
-      // --- Web Audio API Synthesis ---
+      // --- Web Audio API Synthesis (Punchy, Loud & Compressed) ---
       let audioCtx = null;
+      let masterGain = null;
       let noiseBuffer = null;
 
       function initAudio() {
@@ -486,13 +508,31 @@ I love you endlessly.`;
           const AudioContext = window.AudioContext || window.webkitAudioContext;
           if (!AudioContext) return;
           audioCtx = new AudioContext();
+
+          // Compressor prevents clipping when multiple shells detonate at once
+          const compressor = audioCtx.createDynamicsCompressor();
+          compressor.threshold.value = -10;
+          compressor.knee.value = 18;
+          compressor.ratio.value = 6;
+          compressor.attack.value = 0.003;
+          compressor.release.value = 0.18;
+
+          masterGain = audioCtx.createGain();
+          masterGain.gain.value = 1.65;
+
+          compressor.connect(masterGain);
+          masterGain.connect(audioCtx.destination);
+
           const sampleRate = audioCtx.sampleRate;
-          const length = sampleRate * 1.5;
+          const length = sampleRate * 2.2;
           noiseBuffer = audioCtx.createBuffer(1, length, sampleRate);
           const data = noiseBuffer.getChannelData(0);
           for (let i = 0; i < length; i++) {
             data[i] = Math.random() * 2 - 1;
           }
+
+          // Store compressor reference on masterGain's input node
+          audioCtx._bus = compressor;
         }
         if (audioCtx && audioCtx.state === "suspended") {
           audioCtx.resume().catch(() => {});
@@ -500,90 +540,129 @@ I love you endlessly.`;
       }
 
       function playLaunchSound() {
-        if (!soundEnabled || !audioCtx || audioCtx.state !== "running") return;
+        if (!soundEnabled || !audioCtx || audioCtx.state !== "running" || !noiseBuffer) return;
         const now = audioCtx.currentTime;
+        const bus = audioCtx._bus;
+
+        // Rising rocket whistle/zip
         const osc = audioCtx.createOscillator();
-        const gain = audioCtx.createGain();
-        osc.type = "triangle";
-        osc.frequency.setValueAtTime(160 + Math.random() * 60, now);
-        osc.frequency.exponentialRampToValueAtTime(620 + Math.random() * 140, now + 0.36);
+        const oscGain = audioCtx.createGain();
+        osc.type = "sawtooth";
+        osc.frequency.setValueAtTime(240 + Math.random() * 90, now);
+        osc.frequency.exponentialRampToValueAtTime(1450 + Math.random() * 450, now + 0.42);
 
-        gain.gain.setValueAtTime(0.001, now);
-        gain.gain.linearRampToValueAtTime(0.045, now + 0.05);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+        const lp = audioCtx.createBiquadFilter();
+        lp.type = "bandpass";
+        lp.frequency.setValueAtTime(900, now);
+        lp.Q.value = 2.2;
 
-        osc.connect(gain);
-        gain.connect(audioCtx.destination);
+        oscGain.gain.setValueAtTime(0.001, now);
+        oscGain.gain.linearRampToValueAtTime(0.14, now + 0.06);
+        oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.46);
+
+        osc.connect(lp);
+        lp.connect(oscGain);
+        oscGain.connect(bus);
         osc.start(now);
-        osc.stop(now + 0.45);
+        osc.stop(now + 0.48);
+
+        // Ejection whoosh noise
+        const src = audioCtx.createBufferSource();
+        src.buffer = noiseBuffer;
+        const hp = audioCtx.createBiquadFilter();
+        hp.type = "bandpass";
+        hp.frequency.setValueAtTime(1400, now);
+        hp.Q.value = 0.8;
+        const nGain = audioCtx.createGain();
+        nGain.gain.setValueAtTime(0.22, now);
+        nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
+        src.connect(hp);
+        hp.connect(nGain);
+        nGain.connect(bus);
+        src.start(now);
+        src.stop(now + 0.36);
       }
 
       function playBoomSound(intensity = 1) {
         if (!soundEnabled || !audioCtx || audioCtx.state !== "running" || !noiseBuffer) return;
         const now = audioCtx.currentTime;
+        const bus = audioCtx._bus;
+        const amp = Math.min(1.6, intensity);
 
-        // Low sub thump
-        const osc = audioCtx.createOscillator();
-        const oscGain = audioCtx.createGain();
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(115 * (0.9 + Math.random() * 0.2), now);
-        osc.frequency.exponentialRampToValueAtTime(32, now + 0.45);
-        oscGain.gain.setValueAtTime(0.16 * intensity, now);
-        oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
-        osc.connect(oscGain);
-        oscGain.connect(audioCtx.destination);
-        osc.start(now);
-        osc.stop(now + 0.52);
+        // 1. Chest-thumping sub cannon punch
+        const sub = audioCtx.createOscillator();
+        const subGain = audioCtx.createGain();
+        sub.type = "sine";
+        sub.frequency.setValueAtTime(135 * (0.9 + Math.random() * 0.25), now);
+        sub.frequency.exponentialRampToValueAtTime(28, now + 0.62);
+        subGain.gain.setValueAtTime(0.75 * amp, now);
+        subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.68);
+        sub.connect(subGain);
+        subGain.connect(bus);
+        sub.start(now);
+        sub.stop(now + 0.72);
 
-        // Filtered burst noise
-        const src = audioCtx.createBufferSource();
-        src.buffer = noiseBuffer;
-        const filter = audioCtx.createBiquadFilter();
-        filter.type = "bandpass";
-        filter.frequency.setValueAtTime(650 + Math.random() * 550, now);
-        filter.Q.setValueAtTime(0.65, now);
+        // 2. Sharp detonation crack (transient snap)
+        const crackSrc = audioCtx.createBufferSource();
+        crackSrc.buffer = noiseBuffer;
+        const crackFilter = audioCtx.createBiquadFilter();
+        crackFilter.type = "highpass";
+        crackFilter.frequency.setValueAtTime(1100, now);
+        const crackGain = audioCtx.createGain();
+        crackGain.gain.setValueAtTime(0.68 * amp, now);
+        crackGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        crackSrc.connect(crackFilter);
+        crackFilter.connect(crackGain);
+        crackGain.connect(bus);
+        crackSrc.start(now);
+        crackSrc.stop(now + 0.15);
 
-        const nGain = audioCtx.createGain();
-        nGain.gain.setValueAtTime(0.13 * intensity, now);
-        nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.65 + intensity * 0.25);
+        // 3. Rolling mortar boom tail
+        const boomSrc = audioCtx.createBufferSource();
+        boomSrc.buffer = noiseBuffer;
+        const boomFilter = audioCtx.createBiquadFilter();
+        boomFilter.type = "lowpass";
+        boomFilter.frequency.setValueAtTime(920, now);
+        boomFilter.frequency.exponentialRampToValueAtTime(140, now + 1.25);
+        const boomGain = audioCtx.createGain();
+        boomGain.gain.setValueAtTime(0.58 * amp, now);
+        boomGain.gain.exponentialRampToValueAtTime(0.001, now + 1.35);
+        boomSrc.connect(boomFilter);
+        boomFilter.connect(boomGain);
+        boomGain.connect(bus);
+        boomSrc.start(now);
+        boomSrc.stop(now + 1.4);
 
-        src.connect(filter);
-        filter.connect(nGain);
-        nGain.connect(audioCtx.destination);
-        src.start(now);
-        src.stop(now + 1.1);
-      }
-
-      function playCrackle() {
-        if (!soundEnabled || !audioCtx || audioCtx.state !== "running" || !noiseBuffer) return;
-        const now = audioCtx.currentTime;
-        const src = audioCtx.createBufferSource();
-        src.buffer = noiseBuffer;
-        const filter = audioCtx.createBiquadFilter();
-        filter.type = "highpass";
-        filter.frequency.setValueAtTime(2800, now);
-
-        const gain = audioCtx.createGain();
-        gain.gain.setValueAtTime(0.035, now);
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-
-        src.connect(filter);
-        filter.connect(gain);
-        gain.connect(audioCtx.destination);
-        src.start(now + Math.random() * 0.08);
-        src.stop(now + 0.28);
+        // 4. Delayed crackling embers
+        const pops = intensity > 1.15 ? 7 : 4;
+        for (let i = 0; i < pops; i++) {
+          const delay = 0.18 + i * 0.085 + Math.random() * 0.05;
+          const pSrc = audioCtx.createBufferSource();
+          pSrc.buffer = noiseBuffer;
+          const bp = audioCtx.createBiquadFilter();
+          bp.type = "bandpass";
+          bp.frequency.setValueAtTime(2600 + Math.random() * 2400, now + delay);
+          bp.Q.value = 1.4;
+          const pGain = audioCtx.createGain();
+          pGain.gain.setValueAtTime(0.24 * amp, now + delay);
+          pGain.gain.exponentialRampToValueAtTime(0.001, now + delay + 0.16);
+          pSrc.connect(bp);
+          bp.connect(pGain);
+          pGain.connect(bus);
+          pSrc.start(now + delay);
+          pSrc.stop(now + delay + 0.2);
+        }
       }
 
       // --- Moon Phase Offscreen Renderer ---
       let moonCanvas = null;
 
       function getMoonPhase(date = new Date()) {
-        // Known new moon reference: 2000-01-06 18:14 UTC
         const knownNewMoon = Date.UTC(2000, 0, 6, 18, 14, 0);
         const synodicMonth = 29.53058867 * 24 * 60 * 60 * 1000;
         let phase = ((date.getTime() - knownNewMoon) % synodicMonth) / synodicMonth;
         if (phase < 0) phase += 1;
-        return phase; // 0 = New, 0.25 = First Quarter, 0.5 = Full, 0.75 = Last Quarter
+        return phase;
       }
 
       function buildMoonCanvas(radius) {
@@ -596,7 +675,6 @@ I love you endlessly.`;
         const cx = size / 2;
         const cy = size / 2;
 
-        // Soft outer atmospheric halo
         const halo = octx.createRadialGradient(cx, cy, radius * 0.7, cx, cy, radius + pad);
         halo.addColorStop(0, "rgba(225, 236, 255, 0.24)");
         halo.addColorStop(0.45, "rgba(180, 205, 255, 0.08)");
@@ -606,7 +684,6 @@ I love you endlessly.`;
         octx.arc(cx, cy, radius + pad, 0, Math.PI * 2);
         octx.fill();
 
-        // Dark side base
         octx.save();
         octx.beginPath();
         octx.arc(cx, cy, radius, 0, Math.PI * 2);
@@ -615,9 +692,7 @@ I love you endlessly.`;
         octx.fillStyle = "#12182b";
         octx.fillRect(cx - radius, cy - radius, radius * 2, radius * 2);
 
-        // Compute illuminated fraction using current moon phase
         const phase = getMoonPhase(new Date());
-        // Render lit disk pixel-by-pixel for accurate terminator curvature
         const img = octx.getImageData(cx - radius, cy - radius, radius * 2, radius * 2);
         const d = img.data;
         const angle = phase * Math.PI * 2;
@@ -642,11 +717,9 @@ I love you endlessly.`;
               const nx = dx / radius;
               const ny = dy / radius;
               const nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
-              let lit = nx * sunX + nz * sunZ;
-              // Soft terminator falloff
+              const lit = nx * sunX + nz * sunZ;
               const shade = Math.max(0, Math.min(1, (lit + 0.06) / 0.16));
 
-              // Subtle crater shading
               let craterMod = 1;
               for (const c of craters) {
                 const cdx = nx - c.x;
@@ -658,7 +731,7 @@ I love you endlessly.`;
 
               const idx = (py * radius * 2 + px) * 4;
               const earthshine = 0.10;
-              const b = (earthshine + shade * (0.90)) * craterMod;
+              const b = (earthshine + shade * 0.90) * craterMod;
               d[idx] = Math.min(255, Math.round(238 * b + 14 * (1 - shade)));
               d[idx + 1] = Math.min(255, Math.round(241 * b + 20 * (1 - shade)));
               d[idx + 2] = Math.min(255, Math.round(252 * b + 38 * (1 - shade)));
@@ -772,68 +845,70 @@ I love you endlessly.`;
         playLaunchSound();
       }
 
-      function burstNormal(x, y, palette, count = 68, speedScale = 1) {
-        playBoomSound(speedScale * 0.85);
+      function burstNormal(x, y, palette, count = 78, speedScale = 1.1) {
+        playBoomSound(speedScale * 1.05);
+        skyFlash = Math.min(0.22, skyFlash + 0.08 * speedScale);
+
         for (let i = 0; i < count; i++) {
           const angle = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.14;
-          const speed = (65 + Math.random() * 195) * speedScale;
+          const speed = (75 + Math.random() * 215) * speedScale;
           addParticle({
             x,
             y,
             vx: Math.cos(angle) * speed,
             vy: Math.sin(angle) * speed,
             life: 0,
-            maxLife: 1.05 + Math.random() * 0.75,
+            maxLife: 1.18 + Math.random() * 0.85,
             color: palette[i % palette.length],
-            size: 1.9 + Math.random() * 2.1,
-            gravity: 115,
-            drag: 0.965,
-            sparkle: Math.random() > 0.35
+            size: 2.3 + Math.random() * 2.4,
+            gravity: 112,
+            drag: 0.966,
+            sparkle: Math.random() > 0.28
           });
         }
-        // Bright white-hot core flash
         addParticle({
           x,
           y,
           vx: 0,
           vy: 0,
           life: 0,
-          maxLife: 0.22,
+          maxLife: 0.28,
           color: "#ffffff",
-          size: 28 * speedScale,
+          size: 42 * speedScale,
           gravity: 0,
           drag: 1,
           flash: true
         });
       }
 
-      function burstHeart(x, y, palette = ["#ff2e97", "#ff85c0", "#ffffff"]) {
-        playBoomSound(1.0);
-        const count = 84;
+      function burstHeart(x, y, palette = ["#ff007f", "#ff4da6", "#ffffff"]) {
+        playBoomSound(1.25);
+        skyFlash = Math.min(0.24, skyFlash + 0.1);
+        const count = 94;
         for (let i = 0; i < count; i++) {
           const t = (Math.PI * 2 * i) / count;
           const hx = 16 * Math.pow(Math.sin(t), 3);
           const hy = -(13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t));
-          const scale = 8.5 + Math.random() * 1.4;
+          const scale = 9.2 + Math.random() * 1.5;
           addParticle({
             x,
             y,
             vx: hx * scale,
             vy: hy * scale,
             life: 0,
-            maxLife: 1.6 + Math.random() * 0.4,
+            maxLife: 1.75 + Math.random() * 0.45,
             color: palette[i % palette.length],
-            size: 2.3 + Math.random() * 1.6,
-            gravity: 34,
-            drag: 0.952,
+            size: 2.6 + Math.random() * 1.8,
+            gravity: 32,
+            drag: 0.954,
             sparkle: true
           });
         }
       }
 
       function burstTextFirework(lines) {
-        playBoomSound(1.35);
-        setTimeout(playCrackle, 220);
+        playBoomSound(1.55);
+        skyFlash = Math.min(0.28, skyFlash + 0.14);
 
         const off = document.createElement("canvas");
         const octx = off.getContext("2d");
@@ -858,25 +933,25 @@ I love you endlessly.`;
         const step = ow < 500 ? 5 : 6;
         const offsetX = (width - off.width) / 2;
         const offsetY = height * 0.14;
-        const colors = ["#ff2e97", "#00f5ff", "#ffe600", "#ffffff"];
+        const colors = ["#ff007f", "#00f5ff", "#ffe600", "#c000ff", "#00ff88"];
 
         let added = 0;
         for (let py = 0; py < off.height; py += step) {
           for (let px = 0; px < off.width; px += step) {
             const a = img[(py * off.width + px) * 4 + 3];
-            if (a > 128 && added < 560) {
+            if (a > 128 && added < 620) {
               const targetX = offsetX + px;
               const targetY = offsetY + py;
               addParticle({
                 x: targetX,
                 y: targetY,
-                vx: (Math.random() - 0.5) * 20,
-                vy: (Math.random() - 0.5) * 16 - 4,
+                vx: (Math.random() - 0.5) * 18,
+                vy: (Math.random() - 0.5) * 14 - 4,
                 life: 0,
-                maxLife: 3.1 + Math.random() * 0.9,
+                maxLife: 3.3 + Math.random() * 0.9,
                 color: colors[(px + py) % colors.length],
-                size: 2.2 + Math.random() * 1.1,
-                gravity: 14,
+                size: 2.5 + Math.random() * 1.2,
+                gravity: 12,
                 drag: 0.94,
                 sparkle: true
               });
@@ -893,7 +968,6 @@ I love you endlessly.`;
           ? ["Happy new year,", "boo. i love you"]
           : ["Happy new year, boo.", "i love you"];
 
-        // Staggered neon volleys + central mega text
         for (let i = 0; i < 4; i++) {
           setTimeout(() => {
             launchRocket(width * (0.15 + i * 0.23), height * (0.16 + Math.random() * 0.18), "normal");
@@ -904,7 +978,7 @@ I love you endlessly.`;
         }, 720);
         setTimeout(() => {
           burstHeart(width * 0.22, height * 0.28);
-          burstHeart(width * 0.78, height * 0.28, ["#00f5ff", "#72ffff", "#ffffff"]);
+          burstHeart(width * 0.78, height * 0.28, ["#00f5ff", "#38bdf8", "#ffffff"]);
         }, 1250);
       }
 
@@ -912,7 +986,7 @@ I love you endlessly.`;
       function drawPixelCouple(t) {
         const roofY = height - 68;
         const cx = width * 0.5;
-        const px = 4; // pixel block size
+        const px = 4;
         const breathe = Math.sin(t * 2.1) > 0.35 ? -1 : 0;
         const blink = Math.sin(t * 0.9) > 0.985;
 
@@ -920,35 +994,28 @@ I love you endlessly.`;
           const baseY = roofY - 12;
           const by = baseY + breathe * (px * 0.35);
 
-          // Legs sitting down over ledge
           ctx.fillStyle = "#1e293b";
           ctx.fillRect(ox - 2 * px, baseY, 2 * px, 4 * px);
           ctx.fillRect(ox + 1 * px, baseY, 2 * px, 4 * px);
-          // Shoes
           ctx.fillStyle = "#e2e8f0";
           ctx.fillRect(ox - 2 * px, baseY + 4 * px, 3 * px, px);
           ctx.fillRect(ox + 1 * px, baseY + 4 * px, 3 * px, px);
 
-          // Torso / Jacket
           ctx.fillStyle = jacketColor;
           ctx.fillRect(ox - 3 * px, by - 6 * px, 6 * px, 6 * px);
 
-          // Scarf accent
           ctx.fillStyle = isRight ? "#ff2e97" : "#00f5ff";
           ctx.fillRect(ox - 3 * px, by - 6 * px, 6 * px, px);
 
-          // Head
           ctx.fillStyle = skinColor;
           ctx.fillRect(ox - 2 * px, by - 11 * px, 5 * px, 5 * px);
 
-          // Hair
           ctx.fillStyle = hairColor;
           ctx.fillRect(ox - 3 * px, by - 12 * px, 7 * px, 2 * px);
           if (isRight) {
             ctx.fillRect(ox + 3 * px, by - 11 * px, px, 4 * px);
           }
 
-          // Eyes looking up at sky
           if (!blink) {
             ctx.fillStyle = "#0f172a";
             ctx.fillRect(ox - px, by - 9 * px, px, px);
@@ -961,7 +1028,6 @@ I love you endlessly.`;
         drawChar(leftX, "#1d4ed8", "#18181b", "#8d5524", false);
         drawChar(rightX, "#9d174d", "#111827", "#b57644", true);
 
-        // Little glowing pixel heart floating between them occasionally
         const heartAlpha = 0.55 + Math.sin(t * 2.8) * 0.35;
         ctx.fillStyle = `rgba(255, 46, 151, ${heartAlpha})`;
         ctx.fillRect(cx - 2, roofY - 62, 4, 4);
@@ -969,7 +1035,6 @@ I love you endlessly.`;
         ctx.fillRect(cx - 1, roofY - 58, 7, 4);
         ctx.fillRect(cx + 1, roofY - 54, 3, 3);
 
-        // Speech bubble
         if (activeBubble) {
           const bx = activeBubble.who === "left" ? leftX - 18 : rightX + 18;
           const by = roofY - 94;
@@ -997,7 +1062,6 @@ I love you endlessly.`;
       function drawRooftopScene(t) {
         const roofY = height - 68;
 
-        // Distant Bronx skyline silhouettes
         buildings.forEach((b) => {
           const topY = height - b.h - 46;
           ctx.fillStyle = "#080b18";
@@ -1034,7 +1098,6 @@ I love you endlessly.`;
           });
         });
 
-        // Draped foreground string lights
         ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
         ctx.lineWidth = 1.2;
         ctx.beginPath();
@@ -1054,7 +1117,6 @@ I love you endlessly.`;
           ctx.fill();
         }
 
-        // Foreground Rooftop Ledge & Railing
         ctx.strokeStyle = "#161d34";
         ctx.lineWidth = 3;
         ctx.beginPath();
@@ -1072,14 +1134,12 @@ I love you endlessly.`;
         ctx.fillStyle = "#141a2e";
         ctx.fillRect(0, roofY, width, 4);
 
-        // Pixel couple sitting on ledge
         drawPixelCouple(t);
       }
 
       // --- Countdown (EST / America/New_York) ---
       function updateCountdown() {
         const now = new Date();
-        // Target: 2027-01-01 00:00:00 EST (UTC-5 -> 2027-01-01T05:00:00Z)
         const targetUTC = Date.UTC(2027, 0, 1, 5, 0, 0);
         const diff = targetUTC - now.getTime();
         if (diff <= 0) {
@@ -1102,13 +1162,16 @@ I love you endlessly.`;
         lastTime = now;
         elapsed += dt;
 
-        // Sky gradient background
-        const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
-        bgGrad.addColorStop(0, "#04050c");
-        bgGrad.addColorStop(0.55, "#0a0f24");
-        bgGrad.addColorStop(1, "#181530");
-        ctx.fillStyle = bgGrad;
+        // Subtle trail-preserving sky wash for luminous neon streaks
+        ctx.globalCompositeOperation = "source-over";
+        ctx.fillStyle = "rgba(6, 9, 26, 0.24)";
         ctx.fillRect(0, 0, width, height);
+
+        if (skyFlash > 0.005) {
+          ctx.fillStyle = `rgba(195, 225, 255, ${skyFlash * 0.22})`;
+          ctx.fillRect(0, 0, width, height);
+          skyFlash *= Math.pow(0.84, dt * 60);
+        }
 
         // Stars
         stars.forEach((s) => {
@@ -1142,7 +1205,7 @@ I love you endlessly.`;
           if (autoLaunchTimer <= 0) {
             const type = Math.random() > 0.86 ? "heart" : "normal";
             launchRocket(undefined, undefined, type);
-            autoLaunchTimer = finaleActive ? 0.28 + Math.random() * 0.2 : 0.95 + Math.random() * 1.1;
+            autoLaunchTimer = finaleActive ? 0.26 + Math.random() * 0.2 : 0.92 + Math.random() * 1.05;
           }
         }
 
@@ -1151,9 +1214,10 @@ I love you endlessly.`;
           if (finaleTimer <= 0) finaleActive = false;
         }
 
-        // Update & draw rockets
+        // Additive neon rendering pass
         ctx.save();
         ctx.globalCompositeOperation = "lighter";
+
         for (let i = rockets.length - 1; i >= 0; i--) {
           const r = rockets[i];
           r.t += dt;
@@ -1162,22 +1226,19 @@ I love you endlessly.`;
           r.x = r.sx + (r.tx - r.sx) * ease;
           r.y = r.sy + (r.ty - r.sy) * ease;
 
-          // Trail
-          ctx.fillStyle = r.color;
-          ctx.beginPath();
-          ctx.arc(r.x, r.y, 2.8, 0, Math.PI * 2);
-          ctx.fill();
+          const sprite = getGlowSprite(r.color);
+          ctx.drawImage(sprite, r.x - 14, r.y - 14, 28, 28);
 
-          if (Math.random() > 0.35) {
+          if (Math.random() > 0.25) {
             addParticle({
               x: r.x,
               y: r.y,
-              vx: (Math.random() - 0.5) * 18,
-              vy: 25 + Math.random() * 25,
+              vx: (Math.random() - 0.5) * 24,
+              vy: 30 + Math.random() * 35,
               life: 0,
-              maxLife: 0.28,
-              color: "#ffe6a7",
-              size: 1.5,
+              maxLife: 0.34,
+              color: "#ffe600",
+              size: 2.1,
               gravity: 40,
               drag: 0.95
             });
@@ -1193,7 +1254,6 @@ I love you endlessly.`;
           }
         }
 
-        // Update & draw neon particles
         for (let i = particles.length - 1; i >= 0; i--) {
           const pt = particles[i];
           pt.life += dt;
@@ -1203,10 +1263,10 @@ I love you endlessly.`;
           }
           const alpha = 1 - pt.life / pt.maxLife;
           if (pt.flash) {
-            ctx.fillStyle = `rgba(255, 255, 255, ${alpha * 0.7})`;
-            ctx.beginPath();
-            ctx.arc(pt.x, pt.y, pt.size * (1 + (1 - alpha) * 1.4), 0, Math.PI * 2);
-            ctx.fill();
+            const flashSprite = getGlowSprite("#ffffff");
+            const r = pt.size * (1.2 + (1 - alpha) * 1.6);
+            ctx.globalAlpha = Math.max(0, alpha * 0.95);
+            ctx.drawImage(flashSprite, pt.x - r, pt.y - r, r * 2, r * 2);
             continue;
           }
 
@@ -1216,23 +1276,23 @@ I love you endlessly.`;
           pt.x += pt.vx * dt;
           pt.y += pt.vy * dt;
 
-          const twinkle = pt.sparkle && Math.random() > 0.78 ? 0.35 : 1;
-          ctx.globalAlpha = Math.max(0, alpha * twinkle);
-          ctx.fillStyle = pt.color;
-          ctx.beginPath();
-          ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
-          ctx.fill();
+          const twinkle = pt.sparkle && Math.random() > 0.72 ? 0.45 : 1;
+          const glowR = pt.size * 5.2;
+          const sprite = getGlowSprite(pt.color);
 
-          // White-hot neon inner core
+          ctx.globalAlpha = Math.max(0, alpha * twinkle * 0.95);
+          ctx.drawImage(sprite, pt.x - glowR, pt.y - glowR, glowR * 2, glowR * 2);
+
+          // Intense white-hot core
+          ctx.globalAlpha = Math.max(0, alpha * 0.9);
           ctx.fillStyle = "#ffffff";
           ctx.beginPath();
-          ctx.arc(pt.x, pt.y, pt.size * 0.42, 0, Math.PI * 2);
+          ctx.arc(pt.x, pt.y, Math.max(1.1, pt.size * 0.55), 0, Math.PI * 2);
           ctx.fill();
         }
         ctx.restore();
         ctx.globalAlpha = 1;
 
-        // Draw rooftop & characters last so they sit crisply in foreground
         drawRooftopScene(elapsed);
 
         requestAnimationFrame(loop);
