@@ -279,7 +279,7 @@
       // Show state
       let width = window.innerWidth;
       let height = window.innerHeight;
-      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+      let dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
       let started = false;
       let autoShow = true;
@@ -303,8 +303,8 @@
       let skyFlashAlpha = 0;
       let skyFlashColor = '#ff007f';
 
-      // Collections & 60fps particle cap
-      const MAX_PARTICLES = 1200;
+      // Collections & particle cap
+      const MAX_PARTICLES = 500;
       const stars = [];
       const skylineBuildings = [];
       const rockets = [];
@@ -672,7 +672,7 @@
       function resizeCanvas() {
         width = window.innerWidth;
         height = window.innerHeight;
-        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        dpr = Math.min(window.devicePixelRatio || 1, 1.5);
 
         canvas.width = Math.floor(width * dpr);
         canvas.height = Math.floor(height * dpr);
@@ -694,16 +694,15 @@
       }
 
       function addParticle(p) {
-        if (particles.length >= MAX_PARTICLES) {
-          // Drop oldest non-text particle to keep 60fps locked
-          for (let i = 0; i < particles.length; i++) {
-            if (!particles[i].isText) {
-              particles.splice(i, 1);
-              break;
-            }
-          }
+        if (particles.length < MAX_PARTICLES) particles.push(p);
+      }
+
+      function clearNonTextParticles() {
+        let nextIndex = 0;
+        for (let i = 0; i < particles.length; i++) {
+          if (particles[i].isText) particles[nextIndex++] = particles[i];
         }
-        particles.push(p);
+        particles.length = nextIndex;
       }
 
       class Rocket {
@@ -856,45 +855,38 @@
           const flicker = this.twinkle ? (0.74 + Math.random() * 0.3) : 1;
           const a = Math.max(0, Math.min(1, this.alpha * flicker));
 
-          ctx.save();
-          ctx.globalCompositeOperation = 'lighter';
-
           if (this.trail.length > 1) {
+            const trailStart = Math.max(0, this.trail.length - 4);
             ctx.beginPath();
-            ctx.moveTo(this.trail[0].x, this.trail[0].y);
-            for (let i = 1; i < this.trail.length; i++) {
+            ctx.moveTo(this.trail[trailStart].x, this.trail[trailStart].y);
+            for (let i = trailStart + 1; i < this.trail.length; i++) {
               ctx.lineTo(this.trail[i].x, this.trail[i].y);
             }
             ctx.strokeStyle = this.color;
             ctx.globalAlpha = a * 0.62;
             ctx.lineWidth = this.size * 1.1;
             ctx.lineCap = 'round';
-            ctx.shadowColor = this.color;
-            ctx.shadowBlur = 10;
             ctx.stroke();
           }
 
           ctx.globalAlpha = a;
           ctx.fillStyle = this.color;
-          ctx.shadowColor = this.color;
-          ctx.shadowBlur = this.isText ? 12 : 14;
           ctx.beginPath();
           ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
           ctx.fill();
 
-          // White-hot glowing inner core
+          // White-hot particle core
           ctx.fillStyle = '#ffffff';
-          ctx.shadowBlur = 3;
           ctx.globalAlpha = a * 0.88;
           ctx.beginPath();
           ctx.arc(this.x, this.y, this.size * 0.44, 0, Math.PI * 2);
           ctx.fill();
-
-          ctx.restore();
         }
       }
 
       function createMegaTextBurst(cx, cy) {
+        clearNonTextParticles();
+
         const isNarrow = width < 700;
         const lines = isNarrow
           ? ['Happy new year, boo.', 'i love you']
@@ -922,11 +914,12 @@
         });
 
         const imgData = octx.getImageData(0, 0, off.width, off.height).data;
-        const step = width < 520 ? 4 : 5;
+        const step = width < 520 ? 6 : 7;
         const neonColors = ['#ff1493', '#00f5ff', '#ffe600', '#ff6ec7', '#bf00ff', '#39ff14'];
 
         const originX = cx - off.width / 2;
         const originY = cy - off.height / 2;
+        const textPoints = [];
 
         for (let y = 0; y < off.height; y += step) {
           for (let x = 0; x < off.width; x += step) {
@@ -934,26 +927,37 @@
             if (alpha > 135) {
               const colorRatio = x / off.width;
               const colorIdx = Math.floor(colorRatio * neonColors.length) % neonColors.length;
-              addParticle(new Particle(
-                cx, cy,
-                (Math.random() - 0.5) * 28,
-                (Math.random() - 0.5) * 24,
-                neonColors[colorIdx],
-                {
-                  isText: true,
-                  targetX: originX + x,
-                  targetY: originY + y,
-                  size: width < 520 ? 1.85 : 2.2,
-                  holdTime: 4.4 + Math.random() * 0.6,
-                  twinkle: true
-                }
-              ));
+              textPoints.push({
+                x: originX + x,
+                y: originY + y,
+                color: neonColors[colorIdx]
+              });
             }
           }
         }
 
         // Surrounding celebratory neon halo ring
         const haloCount = 56;
+        const maxTextParticles = Math.max(0, MAX_PARTICLES - particles.length - haloCount);
+        const textParticleCount = Math.min(textPoints.length, maxTextParticles);
+        for (let i = 0; i < textParticleCount; i++) {
+          const point = textPoints[Math.floor(i * textPoints.length / textParticleCount)];
+          addParticle(new Particle(
+            cx, cy,
+            (Math.random() - 0.5) * 28,
+            (Math.random() - 0.5) * 24,
+            point.color,
+            {
+              isText: true,
+              targetX: point.x,
+              targetY: point.y,
+              size: width < 520 ? 1.85 : 2.2,
+              holdTime: 4.4 + Math.random() * 0.6,
+              twinkle: true
+            }
+          ));
+        }
+
         for (let i = 0; i < haloCount; i++) {
           const ang = (i / haloCount) * Math.PI * 2;
           const spd = 230 + Math.random() * 140;
@@ -1412,14 +1416,24 @@
         for (let i = rockets.length - 1; i >= 0; i--) {
           rockets[i].update(dt);
           rockets[i].draw(ctx);
-          if (rockets[i].exploded) rockets.splice(i, 1);
+          if (rockets[i].exploded) {
+            rockets[i] = rockets[rockets.length - 1];
+            rockets.pop();
+          }
         }
 
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        ctx.shadowBlur = 0;
         for (let i = particles.length - 1; i >= 0; i--) {
           particles[i].update(dt);
           particles[i].draw(ctx);
-          if (particles[i].alpha <= 0.01) particles.splice(i, 1);
+          if (particles[i].alpha <= 0.01) {
+            particles[i] = particles[particles.length - 1];
+            particles.pop();
+          }
         }
+        ctx.restore();
 
         drawRooftopAndCouple();
 
@@ -1433,10 +1447,10 @@
               launchMegaTextFirework();
             }
 
-            if (finaleTimer > 0.3) {
+            if (finaleTimer > 0.55) {
               finaleTimer = 0;
               launchFirework(null, null, Math.random() < 0.22 ? 'heart' : null);
-              if (Math.random() < 0.4) launchFirework();
+              if (Math.random() < 0.2) launchFirework();
             }
           } else if (autoShow) {
             autoLaunchTimer += dt;
